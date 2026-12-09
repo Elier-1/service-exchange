@@ -1,0 +1,7 @@
+{
+  "name": "Service Exchange",
+  "itemTypes": ["design", "code", "language", "other"],
+  "identity": "member-id",
+  "verification": "both-sides-confirm",
+  "roles": ["visitor", "member", "admin"]
+}
