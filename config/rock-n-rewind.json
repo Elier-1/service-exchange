@@ -1,0 +1,7 @@
+{
+  "name": "Rock 'n' Rewind",
+  "itemTypes": ["cd", "vinyl", "cassette"],
+  "identity": "student-id",
+  "verification": "condition-check",
+  "roles": ["visitor", "member", "admin"]
+}
