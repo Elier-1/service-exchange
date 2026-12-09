@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Control 7 (transport/content): a Content-Security-Policy limits what the page may load.
+     A production build would move the script and styles to files and drop 'unsafe-inline'. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Service Exchange · Prototype</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f1ea;color:#1e2a31}
+header{background:#1e2a31;color:#f4f1ea;padding:14px 20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between}
+header h1{font-size:18px;margin:0}
+header .sub{font-size:13px;opacity:.75}
+.ctrls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:14px}
+select,input,textarea,button{font:inherit}
+select,input,textarea{padding:8px 10px;border:1px solid #b9b3a4;border-radius:8px;background:#fff;color:inherit;width:100%}
+header select{width:auto;padding:6px 8px;color:#1e2a31}
+header .tag{background:#f4f1ea;color:#1e2a31}
+button{padding:9px 14px;border:0;border-radius:8px;background:#b4452a;color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:inherit;border:1px solid currentColor}
+button:disabled{opacity:.5;cursor:not-allowed}
+nav{display:flex;gap:6px;padding:12px 20px 0;flex-wrap:wrap}
+nav button{background:#e3ddcf;color:#1e2a31}
+nav button.on{background:#1e2a31;color:#fff}
+main{padding:16px 20px 40px;max-width:860px;margin:0 auto}
+.card{background:#fff;border-radius:12px;padding:16px;margin:12px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+.card h3{margin:0 0 4px;font-size:17px}
+.tag{display:inline-block;font-size:12px;background:#e8845c33;color:#8a2f17;border-radius:99px;padding:1px 10px;margin-right:6px}
+.meta{font-size:13px;color:#5b6770}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>*{flex:1 1 200px}
+label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
+.hint{font-size:13px;color:#5b6770;margin-top:2px}
+.msg{padding:10px 14px;border-radius:8px;margin:12px 0;font-size:14px}
+.msg.ok{background:#dff1e2;color:#1d5b2b}
+.msg.err{background:#f9dcd5;color:#8a2f17}
+.ctrl{font-size:12px;color:#5b6770;margin-top:10px;border-top:1px dashed #cfc9ba;padding-top:8px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e6e1d4}
+.chk{display:flex;gap:8px;align-items:flex-start;margin:6px 0}
+.chk input{width:auto;margin-top:5px}
+.status{font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <div><h1 id="title"></h1><div class="sub" id="tagline"></div></div>
+  <div class="ctrls">
+    <label style="margin:0;font-weight:400">Configuration
+      <select id="cfg"></select></label>
+    <label style="margin:0;font-weight:400">Role (demo)
+      <select id="role"><option value="visitor">Visitor</option><option value="member">Member</option><option value="admin">Admin</option></select></label>
+    <span id="who"></span>
+  </div>
+</header>
+<nav id="nav"></nav>
+<main id="view"></main>
+
+<script>
+"use strict";
+/* ---------- Configurations: the engine reads these, nothing is hard-coded below ---------- */
+const CONFIGS = {
+  service: {
+    name: "Service Exchange", tagline: "Trade skills with other members.",
+    noun: "service",
+    itemTypes: [{id:"design",label:"Design"},{id:"code",label:"Programming"},{id:"language",label:"Language"},{id:"other",label:"Other"}],
+    identity: {label:"Member ID", pattern:"^[A-Za-z0-9]{6,12}$", hint:"6 to 12 letters or numbers"},
+    verification: {title:"Both sides confirm the work",
+      checks:["The service was delivered as agreed","I am satisfied with the result"]},
+    seed: [
+      {owner:"seedAAA111", type:"code", title:"Fix a bug in your website", desc:"Up to 2 hours of front-end help."},
+      {owner:"seedBBB222", type:"design", title:"Logo sketch round", desc:"Three concepts in a week."},
+      {owner:"seedCCC333", type:"language", title:"English to Spanish translation", desc:"One page, any topic."}
+    ]
+  },
+  rnr: {
+    name: "Rock 'n' Rewind", tagline: "Scan, listen, and trade music.",
+    noun: "item",
+    itemTypes: [{id:"cd",label:"CD"},{id:"vinyl",label:"Vinyl"},{id:"cassette",label:"Cassette"}],
+    identity: {label:"Student ID", pattern:"^[0-9]{9}$", hint:"9 digits"},
+    verification: {title:"Condition tested on the spot",
+      checks:["The item plays correctly","No damage that affects listening"]},
+    seed: [
+      {owner:"900000001", type:"vinyl", title:"Kind of Blue", desc:"Good shape, light sleeve wear."},
+      {owner:"900000002", type:"cd", title:"Mezcla de salsa clasica", desc:"Case cracked, disc is clean."},
+      {owner:"900000003", type:"cassette", title:"Mixtape 1994", desc:"Tested, plays fine."}
+    ]
+  }
+};
+
+/* ---------- Control 3: least privilege. What each role may do. ---------- */
+const PERMS = {
+  visitor: [],
+  member: ["offer","propose","confirm"],
+  admin: ["audit","remove"]
+};
+
+/* ---------- State (in memory only: this prototype has no server) ---------- */
+let cfgKey="service", role="visitor", user=null, tab="browse";
+let items=[], proposals=[], log=[], posts=[], proposing=null, flash=null;
+let fails=0, lockUntil=0, nextId=1;
+
+const cfg = () => CONFIGS[cfgKey];
+const mask = id => "••••" + String(id).slice(-3);
+const typeLabel = id => (cfg().itemTypes.find(t=>t.id===id)||{}).label || id;
+
+/* Control 5: audit log. */
+function audit(action, result){
+  log.unshift({t:new Date().toLocaleTimeString(), actor:user?mask(user.id):"visitor", role, action, result});
+}
+/* Control 3 again: the check runs when the action runs, not only when buttons are drawn. */
+function guard(action){
+  const ok = PERMS[role].includes(action) && !!user;
+  if(!ok) audit(action, "denied");
+  return ok;
+}
+function say(kind, text){ flash = {kind, text}; }
+
+/* Control 2: output is built with textContent, never innerHTML. */
+function el(tag, props={}, ...kids){
+  const n=document.createElement(tag);
+  for(const [k,v] of Object.entries(props)){
+    if(k==="class") n.className=v;
+    else if(k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if(v!==false && v!=null) n.setAttribute(k, v);
+  }
+  for(const kid of kids.flat()){
+    if(kid==null||kid===false) continue;
+    n.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  }
+  return n;
+}
+
+function reset(){
+  items = cfg().seed.map(s=>({id:nextId++, ...s}));
+  proposals=[]; log=[]; posts=[]; proposing=null; flash=null; user=null; role="visitor"; tab="browse";
+  fails=0; lockUntil=0;
+  audit("session","started");
+}
+
+/* ---------- Layout ---------- */
+function drawChrome(){
+  $("#title").textContent = cfg().name;
+  $("#tagline").textContent = cfg().tagline;
+  $("#role").value = role;
+  const who=$("#who"); who.textContent="";
+  if(user){
+    who.append(el("span",{class:"tag"},"Signed in "+mask(user.id)), el("button",{class:"ghost",onclick:signOut},"Sign out"));
+  }
+  const tabs=[["browse","Browse"]];
+  if(role==="visitor") tabs.push(["signin","Sign in"]);
+  if(role==="member"&&user) tabs.push(["offer","Offer"],["mine","My exchanges"]);
+  if(role==="admin"&&user) tabs.push(["admin","Audit log"]);
+  if(role!=="visitor"&&!user) tabs.push(["signin","Sign in"]);
+  if(!tabs.some(t=>t[0]===tab)) tab="browse";
+  const nav=$("#nav"); nav.textContent="";
+  tabs.forEach(([id,label])=>nav.append(el("button",{class:id===tab?"on":"",onclick:()=>{tab=id;flash=null;render();}},label)));
+}
+const $ = s => document.querySelector(s);
+
+function render(){
+  drawChrome();
+  const v=$("#view"); v.textContent="";
+  if(flash) v.append(el("div",{class:"msg "+flash.kind,role:"status"},flash.text));
+  ({browse:viewBrowse, signin:viewSignin, offer:viewOffer, mine:viewMine, admin:viewAdmin})[tab](v);
+}
+
+/* ---------- Views ---------- */
+function viewBrowse(v){
+  v.append(el("h2",{},"Available"));
+  if(!items.length) v.append(el("p",{},"Nothing listed yet."));
+  items.forEach(it=>{
+    const mine = user && it.owner===user.id;
+    const card=el("div",{class:"card"},
+      el("h3",{},it.title),
+      el("div",{class:"meta"}, el("span",{class:"tag"},typeLabel(it.type)), "from member "+mask(it.owner)),
+      it.desc ? el("p",{},it.desc) : null);
+    if(role==="member"&&user&&!mine) card.append(el("button",{onclick:()=>{proposing=it.id;flash=null;render();}},"Propose an exchange"));
+    if(mine) card.append(el("div",{class:"meta"},"Your listing"));
+    v.append(card);
+    if(proposing===it.id) v.append(proposeForm(it));
+  });
+  v.append(el("div",{class:"ctrl"},"Control 4 · Data minimization: only a masked ID is shown, never contact data."));
+  if(role==="visitor") v.append(el("div",{class:"ctrl"},"Control 3 · Visitors can browse only. Sign in and choose the Member role to offer or propose."));
+}
+
+function viewSignin(v){
+  const c=cfg().identity;
+  const idIn=el("input",{id:"sid",autocomplete:"off",inputmode:"text",maxlength:"12","aria-describedby":"sidh"});
+  const mfa=el("input",{id:"mfa",autocomplete:"off",inputmode:"numeric",maxlength:"6","aria-describedby":"mfah"});
+  const btn=el("button",{type:"submit"},"Sign in");
+  const form=el("form",{class:"card",onsubmit:e=>{e.preventDefault();signIn(idIn.value.trim(),mfa.value.trim());}},
+    el("h3",{},"Sign in"),
+    el("label",{for:"sid"},c.label), idIn, el("div",{class:"hint",id:"sidh"},c.hint),
+    el("label",{for:"mfa"},"Verification code"), mfa,
+    el("div",{class:"hint",id:"mfah"},"Demo: the code is 123456. A real build sends a one-time code from the server."),
+    el("p",{},btn),
+    el("div",{class:"ctrl"},"Control 1 · Identity plus a second factor. Control 6 · Three wrong tries lock sign-in for 30 seconds."));
+  v.append(form);
+}
+
+function viewOffer(v){
+  const title=el("input",{id:"t",maxlength:"60"});
+  const desc=el("textarea",{id:"d",rows:"3",maxlength:"200"});
+  const type=el("select",{id:"ty"}, cfg().itemTypes.map(t=>el("option",{value:t.id},t.label)));
+  v.append(el("form",{class:"card",onsubmit:e=>{e.preventDefault();submitOffer(type.value,title.value,desc.value);}},
+    el("h3",{},"Offer a "+cfg().noun),
+    el("label",{for:"ty"},"Type"), type,
+    el("label",{for:"t"},"Title"), title, el("div",{class:"hint"},"3 to 60 characters: letters, numbers and basic punctuation."),
+    el("label",{for:"d"},"Description (optional)"), desc,
+    el("p",{},el("button",{type:"submit"},"Publish")),
+    el("div",{class:"ctrl"},"Control 2 · Every field is checked against an allowlist before it is accepted. Control 6 · Three offers per minute.")));
+}
+
+function proposeForm(target){
+  const mineItems=items.filter(i=>user&&i.owner===user.id);
+  const box=el("div",{class:"card"},el("h3",{},"Propose an exchange for “"+target.title+"”"));
+  if(!mineItems.length){
+    box.append(el("p",{},"You need to offer something first. Go to the Offer tab."));
+    return box;
+  }
+  const sel=el("select",{id:"of"},mineItems.map(i=>el("option",{value:i.id},i.title)));
+  box.append(el("label",{for:"of"},"What do you give in return?"), sel,
+    el("p",{},el("button",{onclick:()=>submitProposal(target.id,Number(sel.value))},"Send proposal"),
+      " ", el("button",{class:"ghost",style:"color:#1e2a31",onclick:()=>{proposing=null;render();}},"Cancel")));
+  return box;
+}
+
+function viewMine(v){
+  const mine=proposals.filter(p=>p.from===user.id);
+  v.append(el("h2",{},"My exchanges"));
+  if(!mine.length) v.append(el("p",{},"No proposals yet."));
+  mine.forEach(p=>{
+    const target=items.find(i=>i.id===p.targetId)||{title:"(removed)"}, offered=items.find(i=>i.id===p.offeredId)||{title:"(removed)"};
+    const card=el("div",{class:"card"},
+      el("h3",{},offered.title+"  ⇄  "+target.title),
+      el("div",{class:"meta"},"Status: ",el("span",{class:"status"},p.status)));
+    if(p.status==="pending"){
+      card.append(el("p",{class:"meta"},"Waiting for the other member."),
+        el("button",{class:"ghost",style:"color:#1e2a31",onclick:()=>{p.status="accepted";audit("accept","simulated");render();}},"Demo: the other side accepts"));
+    }
+    if(p.status==="accepted"){
+      card.append(el("p",{},"Contact (shown only after both sides accept): contact@example.invalid"),
+        el("h4",{},cfg().verification.title));
+      cfg().verification.checks.forEach((txt,i)=>{
+        const cb=el("input",{type:"checkbox",id:"c"+p.id+"_"+i,onchange:e=>{p.checks[i]=e.target.checked;}});
+        cb.checked=!!p.checks[i];
+        card.append(el("div",{class:"chk"},cb,el("label",{for:"c"+p.id+"_"+i,style:"margin:0;font-weight:400"},txt)));
+      });
+      card.append(el("button",{onclick:()=>confirmExchange(p)},"Confirm exchange"));
+    }
+    if(p.status==="completed") card.append(el("p",{},"Completed and logged. ✓"));
+    v.append(card);
+  });
+  v.append(el("div",{class:"card"},
+    el("h3",{},"Security demo"),
+    el("p",{class:"meta"},"Try an admin-only action while signed in as a member."),
+    el("button",{onclick:()=>{ if(!guard("remove")) say("err","Denied by the server-side check and written to the audit log."); render(); }},"Remove someone else's listing"),
+    el("div",{class:"ctrl"},"Control 3 · A hidden button is not a lock: the check runs on the action itself.")));
+}
+
+function viewAdmin(v){
+  v.append(el("h2",{},"Audit log"),
+    el("div",{class:"card"},
+      el("table",{},
+        el("thead",{},el("tr",{},["Time","Actor","Role","Action","Result"].map(h=>el("th",{},h)))),
+        el("tbody",{},log.map(r=>el("tr",{},[r.t,r.actor,r.role,r.action,r.result].map(c=>el("td",{},c))))))),
+    el("h2",{},"Listings"));
+  items.forEach(it=>v.append(el("div",{class:"card"},
+    el("h3",{},it.title), el("div",{class:"meta"},typeLabel(it.type)+" · "+mask(it.owner)),
+    el("p",{},el("button",{onclick:()=>removeItem(it.id)},"Remove")))));
+  v.append(el("div",{class:"ctrl"},"Control 5 · Sign-ins, offers, proposals and admin actions are recorded with time and actor."));
+}
+
+/* ---------- Actions ---------- */
+function signIn(id,code){
+  const now=Date.now();
+  if(now<lockUntil){ say("err","Too many tries. Wait "+Math.ceil((lockUntil-now)/1000)+" seconds."); audit("signin","rate-limited"); return render(); }
+  const okId=new RegExp(cfg().identity.pattern).test(id);
+  if(!okId||code!=="123456"){
+    fails++; audit("signin","failed");
+    if(fails>=3){ lockUntil=now+30000; fails=0; say("err","Too many tries. Sign-in is locked for 30 seconds."); }
+    else say("err","Check your "+cfg().identity.label+" format ("+cfg().identity.hint+") and the code.");
+    return render();
+  }
+  fails=0; user={id}; if(role==="visitor") role="member";
+  audit("signin","success"); say("ok","Signed in."); tab="browse"; render();
+}
+function signOut(){ audit("signout","ok"); user=null; role="visitor"; tab="browse"; proposing=null; say("ok","Signed out."); render(); }
+
+const TITLE_RE=/^[\p{L}\p{N} .,'&()\-]{3,60}$/u;
+const DESC_RE=/^[\p{L}\p{N} .,'&()!?:;\-\n]{0,200}$/u;
+function submitOffer(type,title,desc){
+  if(!guard("offer")){ say("err","Your role cannot offer items."); return render(); }
+  const now=Date.now(); posts=posts.filter(t=>now-t<60000);
+  if(posts.length>=3){ audit("offer","rate-limited"); say("err","Limit reached: three offers per minute."); return render(); }
+  title=title.trim(); desc=desc.trim();
+  if(!cfg().itemTypes.some(t=>t.id===type)){ audit("offer","rejected"); say("err","Unknown type."); return render(); }
+  if(!TITLE_RE.test(title)){ audit("offer","rejected"); say("err","Title: 3 to 60 characters, letters, numbers and basic punctuation only."); return render(); }
+  if(!DESC_RE.test(desc)){ audit("offer","rejected"); say("err","Description: up to 200 characters, no special symbols."); return render(); }
+  posts.push(now); items.unshift({id:nextId++,owner:user.id,type,title,desc});
+  audit("offer","created"); say("ok","Published."); tab="browse"; render();
+}
+function submitProposal(targetId,offeredId){
+  if(!guard("propose")){ say("err","Your role cannot propose."); return render(); }
+  const target=items.find(i=>i.id===targetId), offered=items.find(i=>i.id===offeredId);
+  if(!target||!offered||offered.owner!==user.id||target.owner===user.id){ audit("propose","rejected"); say("err","Invalid proposal."); return render(); }
+  proposals.push({id:nextId++,targetId,offeredId,from:user.id,to:target.owner,status:"pending",checks:[]});
+  audit("propose","created"); proposing=null; say("ok","Proposal sent."); tab="mine"; render();
+}
+function confirmExchange(p){
+  if(!guard("confirm")){ say("err","Your role cannot confirm."); return render(); }
+  const need=cfg().verification.checks.length;
+  if(p.checks.filter(Boolean).length<need){ say("err","Tick every check before confirming."); audit("confirm","incomplete"); return render(); }
+  p.status="completed"; audit("confirm","completed"); say("ok","Exchange confirmed."); render();
+}
+function removeItem(id){
+  if(!guard("remove")){ say("err","Only admins can remove listings."); return render(); }
+  items=items.filter(i=>i.id!==id); audit("remove","ok"); say("ok","Listing removed."); render();
+}
+
+/* ---------- Wiring ---------- */
+Object.entries(CONFIGS).forEach(([k,c])=>$("#cfg").append(el("option",{value:k},c.name)));
+$("#cfg").addEventListener("change",e=>{cfgKey=e.target.value;reset();render();});
+$("#role").addEventListener("change",e=>{
+  role=e.target.value; flash=null; proposing=null;
+  tab=(role!=="visitor"&&!user)?"signin":(role==="admin"?"admin":"browse");
+  audit("role-change",role); render();
+});
+reset(); render();
+</script>
+</body>
+</html>
