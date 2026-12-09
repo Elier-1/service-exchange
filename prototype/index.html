@@ -329,6 +329,10 @@ $("#role").addEventListener("change",e=>{
   tab=(role!=="visitor"&&!user)?"signin":(role==="admin"?"admin":"browse");
   audit("role-change",role); render();
 });
+/* Open a specific configuration from the address, e.g. ?config=rnr (only known keys are accepted). */
+const wanted = new URLSearchParams(location.search).get("config");
+if (wanted && Object.hasOwn(CONFIGS, wanted)) cfgKey = wanted;
+$("#cfg").value = cfgKey;
 reset(); render();
 </script>
 </body>
